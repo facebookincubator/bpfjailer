@@ -112,7 +112,7 @@ bpfj_replace_seq_write(struct seq_file* seq, const void* data, __u32 size) {
 struct bpfj_replace_snapshot_scratch {
   struct bpfj_pod_id pod_id;
   unsigned char value[BPFJ_OSS_VAR_VAL_LEN];
-};
+} __attribute__((aligned(8)));
 
 // This object and its iterator are private to one replace invocation, so one
 // ordinary map value is enough to bridge arena bytes into bpf_seq_write().
