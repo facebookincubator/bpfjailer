@@ -60,7 +60,7 @@ PROTOBUF_CFLAGS     ?= $(shell pkg-config --cflags $(PROTOBUF_PKG_CONFIG) 2>/dev
 #
 #   git submodule update --init --recursive
 #
-# Only the BPF objects read it, from $(LIBARENA)/include.
+# The BPF and C++ interfaces use $(LIBARENA)/include.
 LIBARENA ?= vendor/libarena
 LIBARENA_INCLUDE := $(LIBARENA)/include
 
@@ -137,7 +137,7 @@ endif
 # -I. so sources resolve "bpfj/..." and "ctl/..." against the repo root, and
 # -I$(BUILD) so they resolve the generated skeleton at the same path the Buck
 # build stages it under.
-INCLUDES := -I. -I$(BUILD) $(LIBBPF_INCLUDES) $(PROTOBUF_CFLAGS)
+INCLUDES := -I. -I$(BUILD) -I$(LIBARENA_INCLUDE) $(LIBBPF_INCLUDES) $(PROTOBUF_CFLAGS)
 
 CXXFLAGS ?= $(CXXSTD) $(OPTFLAGS) $(WARNFLAGS) $(SANFLAGS)
 LDFLAGS  ?= $(STATICFLAGS) $(SANFLAGS)

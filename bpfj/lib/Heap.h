@@ -9,15 +9,24 @@
 
 #include <sys/mman.h>
 #include <unistd.h>
+#include <algorithm>
+#include <array>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
+#include <libarena/common.h>
 #include "bpfj/err/StdExpected.h"
+#include "bpfj/lib/ArenaPrograms.h"
 #include "bpfj/lib/Lock.h"
 #include "bpfj/lib/Log.h"
 #include "bpfj/lib/bpf/types_heap.h"

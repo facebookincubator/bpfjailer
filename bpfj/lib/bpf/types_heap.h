@@ -117,6 +117,10 @@ struct bpfj_heap_control {
   struct bpfj_mount_cache __arena* mount_cache;
 };
 
+struct bpfj_runtime_info_args {
+  __u64 runtime;
+};
+
 struct bpfj_vec {
   void __arena* buf;
   __u32 elem_size;
