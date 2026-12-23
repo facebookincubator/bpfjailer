@@ -58,8 +58,7 @@ class SharedPtrFixture {
   // Bytes currently in use in the shared arena, read straight from the control
   // structure both worlds map at the same address.
   __u64 heapUsed() {
-    const auto* ctrl =
-        reinterpret_cast<const bpfj_heap_control*>(heap::base(skel_));
+    const auto* ctrl = skel_->bss().bpfj_heap_ctrl;
     return ctrl->current_used;
   }
 

@@ -123,13 +123,11 @@ int test_const_map(void* ctx) {
     ret = -EINVAL;
     return 0;
   }
-  long map_off = bpfj_heap_alloc(bytes);
-  if (map_off <= 0) {
-    ret = map_off < 0 ? map_off : -ENOMEM;
+  struct bpfj_const_map __arena* map = BPFJ_HEAP_ALLOC(bytes);
+  if (!map) {
+    ret = -ENOMEM;
     return 0;
   }
-  struct bpfj_const_map __arena* map =
-      (struct bpfj_const_map __arena*)(bpfj_heap_ptr() + map_off);
 
   ret = bpfj_const_map_init(map, max_entries, key_size, val_size);
   if (ret < 0) {

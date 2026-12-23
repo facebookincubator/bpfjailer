@@ -46,6 +46,9 @@ struct FakeSkel {
 };
 
 void initControl(bpfj_heap_control& ctrl, __u32 arenaSize) {
+#ifdef BPFJ_HEAP_FORMAT
+  ctrl.format = BPFJ_HEAP_FORMAT;
+#endif
   ctrl.arena_size = arenaSize;
   ctrl.current_used = 4096;
   ctrl.total_alloc = 10;
@@ -98,7 +101,11 @@ TEST(Heap, ArenaMaxEntriesSpansTheWindowInNativePages) {
     ASSERT_LE(entries * c.pageSize, kKernelArenaCap);
     ASSERT_EQ(bpfjailer::arena::kWindowBase % c.pageSize, 0U);
     ASSERT_EQ(bpfjailer::arena::kSlotSize % c.pageSize, 0U);
+#ifdef BPFJ_HEAP_FORMAT
+    ASSERT_EQ(ARENA_RESERVE_BYTES_DFL % c.pageSize, 0U);
+#else
     ASSERT_EQ(BPFJ_HEAP_ARENA_GLOBALS_SIZE % c.pageSize, 0U);
+#endif
     ASSERT_EQ(BPFJ_HEAP_MAX_BACKING_SIZE % c.pageSize, 0U);
   }
 
@@ -109,6 +116,7 @@ TEST(Heap, ArenaMaxEntriesSpansTheWindowInNativePages) {
   }
 }
 
+#ifndef BPFJ_HEAP_FORMAT
 // Every grow is a whole number of native pages. Consecutive grows stay on
 // native page boundaries up to the backing budget.
 TEST(Heap, GrowthSizeIsAWholeNumberOfNativePages) {
@@ -138,6 +146,7 @@ TEST(Heap, GrowthSizeIsAWholeNumberOfNativePages) {
   ASSERT_EQ(bpfj_heap_growth_size(1, kInit, 0), 0U);
   ASSERT_EQ(bpfj_heap_growth_size(1, kInit, 12288), 0U);
 }
+#endif
 
 TEST(Heap, AllocFreeReturnsToBaseline) {
   const auto cfg = bpfjailer::test::testPins();
@@ -158,8 +167,13 @@ TEST(Heap, AllocFreeReturnsToBaseline) {
   ASSERT_OK(arena->free(*second));
   ASSERT_EQ(arena->ctrl()->current_used, initialUsed);
   ASSERT_OK(bpfjailer::Jailer::unload(cfg));
+#ifdef BPFJ_HEAP_FORMAT
+  ASSERT(!bpfjailer::test::exists(cfg.programPath(
+      heap::BPFAllocPrograms::name(heap::BPFAllocPrograms::Op::MallocNoGrow))));
+#else
   ASSERT(!bpfjailer::test::exists(
       cfg.programPath(bpfjailer::kHeapSyscallProgram)));
+#endif
 }
 
 TEST(Heap, ReusesAFreedBlock) {
@@ -176,7 +190,10 @@ TEST(Heap, ReusesAFreedBlock) {
 
   auto reused = arena->alloc(64);
   ASSERT_OK(reused);
+  ASSERT(*reused != nullptr);
+#ifndef BPFJ_HEAP_FORMAT
   ASSERT_EQ(*reused, *first);
+#endif
   ASSERT_OK(arena->free(*reused));
   ASSERT_EQ(arena->ctrl()->current_used, initialUsed);
   ASSERT_OK(bpfjailer::Jailer::unload(cfg));

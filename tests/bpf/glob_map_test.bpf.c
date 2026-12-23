@@ -21,7 +21,7 @@ int bpfj_glob_test(void* ctx) {
     return -EINVAL;
   }
 
-  void __arena* base = bpfj_heap_ctrl;
+  void __arena* base = bpfj_heap_ptr();
   __u32 input_off = bpfj_heap_clamp_off(req.input_off);
   const char __arena* input = (const char __arena*)base + input_off;
   bpfj_glob_run_bind(

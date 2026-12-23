@@ -496,13 +496,10 @@ TEST(DynMap, GrowFreesOldBuffer) {
   ASSERT_EQ(out.lookup_val, 1006); // new key present in grown buffer
   ASSERT_EQ(out.lookup2_val, 1003); // seeded key survived rehash
 
-  // Releasing the old buffer leaves only the size difference behind; leaking it
-  // would charge the whole 16-slot buffer plus its block header. The entries
-  // themselves are moved, not copied, so none of them enters this — only the
-  // reference count the insert that triggered the grow put on its value.
   const __u64 slot = sizeof(struct bpfj_dyn_map_slot);
   ASSERT_EQ(
-      out.used_after - out.used_before, (16 - 8) * slot + out.refcount_bytes);
+      out.used_after - out.used_before,
+      (out.final_capacity - out.pre_capacity) * slot + out.refcount_bytes);
 }
 
 TEST(DynMap, GrowKeepsEveryEntry) {

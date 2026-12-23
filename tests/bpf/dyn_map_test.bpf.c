@@ -176,14 +176,11 @@ SEC("syscall")
 int test_dyn_map(void* ctx) {
   bpfj_heap_use_arena();
   used_at_start = bpfj_heap_get_ctrl()->current_used;
-  // Offset 0 is the arena base, so an unchecked failure here would hand
-  // bpfj_dyn_map_init the heap control struct to initialize over.
-  long map_off = bpfj_heap_alloc(sizeof(struct bpfj_dyn_map));
-  if (map_off <= 0) {
-    ret = map_off < 0 ? map_off : -ENOMEM;
+  struct bpfj_dyn_map __arena* map = BPFJ_HEAP_ALLOC(sizeof(*map));
+  if (!map) {
+    ret = -ENOMEM;
     return 0;
   }
-  __arena struct bpfj_dyn_map* map = bpfj_dyn_map_at((__u32)map_off);
   header_bytes = bpfj_heap_get_ctrl()->current_used - used_at_start;
 
   ret = bpfj_dyn_map_init(map, init_capacity, init_key_size, init_val_size);
@@ -223,10 +220,10 @@ int test_dyn_map(void* ctx) {
   // The count the map will put on the value: allocated and given straight back,
   // so it costs the bracket below nothing but tells the test what one is worth.
   __u64 staged_rc = ctrl->current_used;
-  long rc_probe = bpfj_heap_alloc(sizeof(__u32));
-  if (rc_probe > 0) {
+  void __arena* rc_probe = BPFJ_HEAP_ALLOC(sizeof(__u32));
+  if (rc_probe) {
     refcount_bytes = ctrl->current_used - staged_rc;
-    bpfj_heap_free((__u32)rc_probe);
+    BPFJ_HEAP_FREE(rc_probe);
   }
 
   // Only the ops that hand an entry to the map keep what was staged; the rest
