@@ -270,10 +270,8 @@ int bpfj_replace_snapshot(struct bpf_iter__task* ctx) {
         &snapshot.uuid,
         (const struct bpfj_uuid*)&pod->uuid,
         sizeof(snapshot.uuid));
-    __builtin_memcpy(
-        &snapshot_scratch->pod_id,
-        (const struct bpfj_pod_id*)&pod->pod_id,
-        sizeof(pod->pod_id));
+    bpfj_heap_read_arena(
+        &snapshot_scratch->pod_id, sizeof(pod->pod_id), &pod->pod_id);
 
     struct seq_file* seq = ctx->meta->seq;
     if (!bpfj_replace_seq_write(seq, &snapshot, sizeof(snapshot)) ||
