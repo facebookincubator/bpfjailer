@@ -1413,15 +1413,17 @@ static __noinline long bpfj_file_match_cached_dbg_print(
 static __noinline long bpfj_file_match_cached_restore_checkpoint_nodes(
     struct bpfj_file_match_cached_state __arena* state __arg_arena,
     struct bpfj_file_match_cached_checkpoint* checkpoint) {
-  bpfj_vec_clear(&state->iters);
   __u32 count = checkpoint->iter_count;
+  if (count > state->iters.capacity)
+    return -ENOSPC;
+  state->iters.size = count;
   u32 j = 0;
   bpf_for(j, 0, BPFJ_FILE_MATCH_CACHED_MAX_CHECKPOINT_ITERS) {
     if (j >= count) {
       break;
     }
     struct bpfj_file_match_cached_iter __arena* iter =
-        bpfj_vec_emplace_back(&state->iters);
+        bpfj_vec_at(&state->iters, j);
     if (iter == NULL) {
       return -ENOMEM;
     }
@@ -1484,6 +1486,10 @@ static __noinline long bpfj_file_match_cached_restore_checkpoint(
 
     long restore_ret =
         bpfj_file_match_cached_restore_checkpoint_nodes(state, checkpoint);
+    if (restore_ret == -ENOSPC) {
+      // The checkpoint won't fit. Walk from the root.
+      return 0;
+    }
     if (restore_ret < 0) {
       return restore_ret;
     }
@@ -1721,6 +1727,14 @@ __noinline long bpfj_fmc_run(
     long count = bpfj_file_match_cached_check_file_cache(state);
     if (count >= 0) {
       return count;
+    }
+  }
+
+  if (bpfj_file_match_cached_caches(state)) {
+    long reserved = bpfj_vec_reserve(
+        &state->iters, BPFJ_FILE_MATCH_CACHED_MAX_CHECKPOINT_ITERS);
+    if (reserved < 0 && reserved != -ENOMEM) {
+      return reserved;
     }
   }
 

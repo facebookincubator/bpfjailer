@@ -72,6 +72,14 @@ static __noinline bool bpfj_fs_match_allowed(
   return best != NULL && bpfj_fs_mode_allowed(best->mode, wanted);
 }
 
+__noinline int bpfj_fs_log_denied_role(
+    struct bpfj_pod __arena* pod __arg_arena) {
+  struct bpfj_role_id role = {};
+  bpfj_pod_read_role_id(&role, pod);
+  BPFJ_LOG("Denied filesystem access for role %s", role.id);
+  return 0;
+}
+
 // Inlined to avoid adding a ninth frame to the mount and glob walk. The pod
 // loop is ordinarily one iteration and is unrolled rather than expressed with
 // bpf_for: file_match_cached itself uses bpf_for and those iterators must never
@@ -107,10 +115,6 @@ bpfj_fs_enforce(uintptr_t dentry, __u32 wanted, enum bpfj_fs_reason reason) {
     struct bpfj_pod __arena* pod =
         (struct bpfj_pod __arena*)(uintptr_t)podPointer;
 
-    struct bpfj_role_id role = {};
-    struct bpfj_uuid uuid = {};
-    bpfj_pod_read_role_id(&role, pod);
-    bpfj_pod_read_uuid(&uuid, pod);
     const struct bpfj_role_policy __arena* policy = bpfj_pod_policy(pod);
     struct bpfj_file_matcher __arena* matcher =
         policy ? policy->fs_matcher : NULL;
@@ -121,8 +125,8 @@ bpfj_fs_enforce(uintptr_t dentry, __u32 wanted, enum bpfj_fs_reason reason) {
           matcher,
           bpfj_fs_mount_cache,
           dentry,
-          &uuid,
-          bpfj_file_match_cached_bind_var_array,
+          &pod->uuid,
+          bpfj_file_match_cached_bind_var_array_arena_uuid,
           &pod->var_array);
       if (count == -E2BIG) {
         bpfj_fs_submit_event(pod, task, reason, BPFJ_FS_TRACE_TOO_DEEP);
@@ -143,13 +147,13 @@ bpfj_fs_enforce(uintptr_t dentry, __u32 wanted, enum bpfj_fs_reason reason) {
         } else {
           bpfj_fs_submit_event(pod, task, reason, BPFJ_FS_TRACE_PERM_DENY);
         }
-        BPFJ_LOG("Denied filesystem access for role %s", role.id);
+        bpfj_fs_log_denied_role(pod);
         return -EACCES;
       }
     }
     if (!allowed) {
       bpfj_fs_submit_event(pod, task, reason, BPFJ_FS_TRACE_NO_MATCH);
-      BPFJ_LOG("Denied filesystem access for role %s", role.id);
+      bpfj_fs_log_denied_role(pod);
       return -EACCES;
     }
     if (bpfj_is_override(pod)) {

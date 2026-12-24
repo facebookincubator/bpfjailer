@@ -12,6 +12,7 @@
 #include "bpfj/enforce/bpf/types_mount_enforce.h"
 #include "bpfj/lib/bpf/logging_bpf.h"
 #include "bpfj/lib/bpf/scratch.h"
+#define BPFJ_FILE_MATCH_CACHED_INLINE_RUN
 #include "bpfj/match/bpf/file_match_cached.h"
 #include "bpfj/match/bpf/glob_var_bindings.h"
 
@@ -32,7 +33,6 @@ struct bpfj_remount_relay {
 
 struct bpfj_mount_scratch {
   struct bpfj_role_id role;
-  struct bpfj_uuid uuid;
   char type[BPFJ_MOUNT_FS_TYPE_LEN];
   bool has_type;
 };
@@ -58,8 +58,17 @@ static __noinline int bpfj_mount_deny(
 // Keep scratch-pool iteration out of the already-deep path matcher call
 // chain. The claimed slot remains live in the caller until its cleanup runs.
 static __noinline struct bpfj_mount_scratch* bpfj_mount_scratch_claim(
-    __u32* slot) {
-  return bpfj_scratch_alloc(sizeof(struct bpfj_mount_scratch), slot);
+    __u32* slot,
+    uintptr_t type) {
+  struct bpfj_mount_scratch* scratch =
+      bpfj_scratch_alloc(sizeof(*scratch), slot);
+  if (!scratch)
+    return NULL;
+  __builtin_memset(scratch->type, 0, sizeof(scratch->type));
+  scratch->has_type = type &&
+      bpf_probe_read_kernel_str(
+          scratch->type, sizeof(scratch->type), (const void*)type) > 0;
+  return scratch;
 }
 
 // GLOBAL function: select the best mount rule independently while returning
@@ -147,6 +156,21 @@ static __noinline bool bpfj_umount_match_allowed(
   return best && best->allowed;
 }
 
+__noinline long bpfj_mount_run_matcher(
+    struct bpfj_file_match_cached_state __arena* state __arg_arena,
+    struct bpfj_file_matcher __arena* matcher __arg_arena,
+    uintptr_t dentry,
+    struct bpfj_pod __arena* pod __arg_arena) {
+  return BPFJ_FILE_MATCH_CACHED(
+      state,
+      matcher,
+      bpfj_mount_cache,
+      dentry,
+      &pod->uuid,
+      bpfj_file_match_cached_bind_var_array_arena_uuid,
+      &pod->var_array);
+}
+
 static __always_inline int bpfj_mount_enforce_path(
     uintptr_t dentry,
     uintptr_t type) {
@@ -158,14 +182,11 @@ static __always_inline int bpfj_mount_enforce_path(
 
   __attribute__((cleanup(bpfj_scratch_release))) __u32 scratch_guard =
       BPFJ_SCRATCH_NONE;
-  struct bpfj_mount_scratch* scratch = bpfj_mount_scratch_claim(&scratch_guard);
+  struct bpfj_mount_scratch* scratch =
+      bpfj_mount_scratch_claim(&scratch_guard, type);
   if (!scratch) {
     return -EACCES;
   }
-  __builtin_memset(scratch->type, 0, sizeof(scratch->type));
-  scratch->has_type = type &&
-      bpf_probe_read_kernel_str(
-          scratch->type, sizeof(scratch->type), (const void*)type) > 0;
 
   BPFJ_FILE_MATCH_CACHED_ALLOC(state);
   if (!state) {
@@ -184,7 +205,6 @@ static __always_inline int bpfj_mount_enforce_path(
     struct bpfj_pod __arena* pod =
         (struct bpfj_pod __arena*)(uintptr_t)pod_pointer;
     bpfj_pod_read_role_id(&scratch->role, pod);
-    bpfj_pod_read_uuid(&scratch->uuid, pod);
     const struct bpfj_role_policy __arena* policy = bpfj_pod_policy(pod);
     if (!policy) {
       return bpfj_mount_deny(pod, task, &scratch->role, "mount");
@@ -199,14 +219,7 @@ static __always_inline int bpfj_mount_enforce_path(
     if (!matcher) {
       return bpfj_mount_deny(pod, task, &scratch->role, "mount");
     }
-    const long count = BPFJ_FILE_MATCH_CACHED(
-        state,
-        matcher,
-        bpfj_mount_cache,
-        dentry,
-        &scratch->uuid,
-        bpfj_file_match_cached_bind_var_array,
-        &pod->var_array);
+    const long count = bpfj_mount_run_matcher(state, matcher, dentry, pod);
     if (count == -EXDEV) {
       if (bpfj_is_override(pod)) {
         break;
@@ -282,7 +295,8 @@ static __always_inline int bpfj_mount_enforce_umount_path(
 
   __attribute__((cleanup(bpfj_scratch_release))) __u32 scratch_guard =
       BPFJ_SCRATCH_NONE;
-  struct bpfj_mount_scratch* scratch = bpfj_mount_scratch_claim(&scratch_guard);
+  struct bpfj_mount_scratch* scratch =
+      bpfj_mount_scratch_claim(&scratch_guard, 0);
   if (!scratch) {
     return -EACCES;
   }
@@ -307,7 +321,6 @@ static __always_inline int bpfj_mount_enforce_umount_path(
     struct bpfj_pod __arena* pod =
         (struct bpfj_pod __arena*)(uintptr_t)pod_pointer;
     bpfj_pod_read_role_id(&scratch->role, pod);
-    bpfj_pod_read_uuid(&scratch->uuid, pod);
     const struct bpfj_role_policy __arena* policy = bpfj_pod_policy(pod);
     if (!policy) {
       return bpfj_mount_deny(pod, task, &scratch->role, operation);
@@ -322,14 +335,7 @@ static __always_inline int bpfj_mount_enforce_umount_path(
     if (!matcher) {
       return bpfj_mount_deny(pod, task, &scratch->role, operation);
     }
-    const long count = BPFJ_FILE_MATCH_CACHED(
-        state,
-        matcher,
-        bpfj_mount_cache,
-        dentry,
-        &scratch->uuid,
-        bpfj_file_match_cached_bind_var_array,
-        &pod->var_array);
+    const long count = bpfj_mount_run_matcher(state, matcher, dentry, pod);
     if (count == -EXDEV) {
       if (bpfj_is_override(pod)) {
         break;

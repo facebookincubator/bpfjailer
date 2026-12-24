@@ -55,6 +55,45 @@ __noinline bool bpfj_exec_match_allowed(
   return best != NULL && (best->flags & wanted) == wanted;
 }
 
+__noinline int bpfj_exec_deny(struct bpfj_pod __arena* pod __arg_arena) {
+  struct bpfj_role_id role = {};
+  bpfj_pod_read_role_id(&role, pod);
+  struct bpfj_event* event =
+      bpfj_event_reserve(BPFJ_EVENT_EXEC, pod, bpf_get_current_task_btf());
+  bpfj_event_submit(event);
+  BPFJ_LOG("Denied executable code for role %s", role.id);
+  return -EACCES;
+}
+
+static __always_inline int bpfj_exec_check_pod(
+    struct bpfj_file_match_cached_state __arena* state __arg_arena,
+    struct bpfj_pod __arena* pod __arg_arena,
+    uintptr_t dentry,
+    __u32 wanted) {
+  const struct bpfj_role_policy __arena* policy = bpfj_pod_policy(pod);
+  struct bpfj_file_matcher __arena* matcher =
+      policy ? policy->exec_matcher : NULL;
+  bool allowed = policy && (policy->flags & BPFJ_POLICY_EXEC_ANY);
+  if (matcher && !allowed) {
+    long count = BPFJ_FILE_MATCH_CACHED(
+        state,
+        matcher,
+        bpfj_exec_mount_cache,
+        dentry,
+        &pod->uuid,
+        bpfj_file_match_cached_bind_var_array_arena_uuid,
+        &pod->var_array);
+    allowed = count > 0 && bpfj_exec_match_allowed(state, wanted, count);
+    if (count < 0 && count != -EXDEV) {
+      BPFJ_LOG_ERR(-count, "exec path match failed");
+    }
+  }
+  if (!allowed) {
+    return bpfj_exec_deny(pod);
+  }
+  return 0;
+}
+
 // The pod loop is unrolled because file_match_cached uses bpf_for internally.
 static __always_inline int bpfj_exec_enforce(uintptr_t dentry, __u32 wanted) {
   struct task_struct* task = bpf_get_current_task_btf();
@@ -86,34 +125,8 @@ static __always_inline int bpfj_exec_enforce(uintptr_t dentry, __u32 wanted) {
     struct bpfj_pod __arena* pod =
         (struct bpfj_pod __arena*)(uintptr_t)pod_pointer;
 
-    struct bpfj_role_id role = {};
-    struct bpfj_uuid uuid = {};
-    bpfj_pod_read_role_id(&role, pod);
-    bpfj_pod_read_uuid(&uuid, pod);
-    const struct bpfj_role_policy __arena* policy = bpfj_pod_policy(pod);
-    struct bpfj_file_matcher __arena* matcher =
-        policy ? policy->exec_matcher : NULL;
-    bool allowed = policy && (policy->flags & BPFJ_POLICY_EXEC_ANY);
-    if (matcher && !allowed) {
-      long count = BPFJ_FILE_MATCH_CACHED(
-          state,
-          matcher,
-          bpfj_exec_mount_cache,
-          dentry,
-          &uuid,
-          bpfj_file_match_cached_bind_var_array,
-          &pod->var_array);
-      allowed = count > 0 && bpfj_exec_match_allowed(state, wanted, count);
-      if (count < 0 && count != -EXDEV) {
-        BPFJ_LOG_ERR(-count, "exec path match failed");
-      }
-    }
-    if (!allowed) {
-      struct bpfj_event* event = bpfj_event_reserve(BPFJ_EVENT_EXEC, pod, task);
-      bpfj_event_submit(event);
-      BPFJ_LOG("Denied executable code for role %s", role.id);
+    if (bpfj_exec_check_pod(state, pod, dentry, wanted))
       return -EACCES;
-    }
     if (bpfj_is_override(pod)) {
       break;
     }

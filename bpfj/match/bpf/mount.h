@@ -129,6 +129,44 @@ __noinline long bpfj_mount_snapshot_visit(
   return ret < 0 ? ret : pos + 1;
 }
 
+static __noinline long bpfj_mount_snapshot_populate(
+    struct bpfj_mount_snapshot __arena* snapshot __arg_arena,
+    struct rb_node * __arena * nodes __arg_arena,
+    uintptr_t namespace_i,
+    __u32 mounts,
+    __u32 mount_sequence) {
+  struct mnt_namespace* ns = (struct mnt_namespace*)namespace_i;
+  nodes[0] = BPF_CORE_READ(ns, mounts.rb_node);
+  long depth = nodes[0] ? 1 : 0;
+  __u32 visited = 0;
+  __u32 i = 0;
+  bpf_for(i, 0, BPFJ_MOUNT_MAX_MOUNTS) {
+    if (depth <= 0 || depth > BPFJ_MOUNT_MAX_TREE_BREADTH) {
+      break;
+    }
+    depth = bpfj_mount_snapshot_visit(snapshot, nodes, (int)depth);
+    if (depth < 0) {
+      break;
+    }
+    ++visited;
+  }
+
+  long ret = depth < 0 ? depth : 0;
+  // A concurrent mount-tree update can change both the traversal shape and
+  // nr_mounts. Retry any result from a stale generation, including apparent
+  // breadth overflow, rather than reporting a permanent policy error.
+  if ((mount_sequence & 1) != 0 || mount_sequence != bpfj_mount_seqcount() ||
+      snapshot->mount_generation != BPF_CORE_READ(ns, event)) {
+    ret = -EBUSY;
+  } else if (ret == 0 && visited != mounts) {
+    ret = -EIO;
+  }
+  if (ret == 0) {
+    ret = bpfj_const_map_seal(&snapshot->roots);
+  }
+  return ret;
+}
+
 static __noinline long bpfj_mount_snapshot_build(
     uintptr_t namespace_i,
     __u64 mount_generation,
@@ -173,34 +211,8 @@ static __noinline long bpfj_mount_snapshot_build(
     return -ENOMEM;
   }
   struct rb_node* __arena* nodes = stack_buf;
-  nodes[0] = BPF_CORE_READ(ns, mounts.rb_node);
-  long depth = nodes[0] ? 1 : 0;
-  __u32 visited = 0;
-  __u32 i = 0;
-  bpf_for(i, 0, BPFJ_MOUNT_MAX_MOUNTS) {
-    if (depth <= 0 || depth > BPFJ_MOUNT_MAX_TREE_BREADTH) {
-      break;
-    }
-    depth = bpfj_mount_snapshot_visit(snapshot, nodes, (int)depth);
-    if (depth < 0) {
-      break;
-    }
-    ++visited;
-  }
-
-  ret = depth < 0 ? depth : 0;
-  // A concurrent mount-tree update can change both the traversal shape and
-  // nr_mounts. Retry any result from a stale generation, including apparent
-  // breadth overflow, rather than reporting a permanent policy error.
-  if ((mount_sequence & 1) != 0 || mount_sequence != bpfj_mount_seqcount() ||
-      mount_generation != BPF_CORE_READ(ns, event)) {
-    ret = -EBUSY;
-  } else if (ret == 0 && visited != mounts) {
-    ret = -EIO;
-  }
-  if (ret == 0) {
-    ret = bpfj_const_map_seal(&snapshot->roots);
-  }
+  ret = bpfj_mount_snapshot_populate(
+      snapshot, nodes, namespace_i, mounts, mount_sequence);
   if (ret < 0) {
     bpfj_shared_ptr_release(out);
     return ret;
@@ -269,7 +281,6 @@ __noinline long bpfj_mount_load(
     return -EBUSY;
   }
 
-  struct bpfj_shared_ptr retired = {0};
   {
     BPFJ_LOCK_GUARD(guard, &cache->lock);
     if (!BPFJ_LOCK_IS_ACQUIRED(guard)) {
@@ -288,19 +299,18 @@ __noinline long bpfj_mount_load(
       out->buf = acquired.buf;
       out->refcount = acquired.refcount;
     } else {
-      retired = bpfj_shared_ptr_take_arena(&cache->snapshot);
+      struct bpfj_shared_ptr retired =
+          bpfj_shared_ptr_take_arena(&cache->snapshot);
       cache->ns_ino = ns_ino;
       cache->snapshot.buf = built.buf;
       cache->snapshot.refcount = built.refcount;
-      built.buf = NULL;
-      built.refcount = NULL;
+      built = retired;
       struct bpfj_shared_ptr acquired =
           bpfj_shared_ptr_acquire_arena(&cache->snapshot);
       out->buf = acquired.buf;
       out->refcount = acquired.refcount;
     }
   }
-  bpfj_shared_ptr_release(&retired);
   bpfj_shared_ptr_release(&built);
 
   descriptor->ns_ino = ns_ino;
