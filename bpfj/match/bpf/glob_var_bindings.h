@@ -50,14 +50,16 @@ BPFJ_FILE_MATCH_CACHED_DEFINE_BIND(
     bpfj_glob_bindings_from_var_array,
     struct bpfj_var_array __arena)
 
-static __noinline void bpfj_file_match_cached_bind_var_array_arena_uuid(
-    struct bpfj_file_match_cached_state __arena* state,
-    struct bpfj_file_matcher __arena* matcher,
+// Verify UUID and variable binding once across all iterations of the pod loop.
+__noinline int bpfj_file_match_cached_bind_var_array_arena_uuid(
+    struct bpfj_file_match_cached_state __arena* state __arg_arena,
+    struct bpfj_file_matcher __arena* matcher __arg_arena,
     uintptr_t dentry,
-    const struct bpfj_uuid __arena* uuid,
-    const struct bpfj_var_array __arena* vars) {
+    const struct bpfj_uuid __arena* uuid __arg_arena,
+    const struct bpfj_var_array __arena* vars __arg_arena) {
   struct bpfj_uuid copied = {};
   if (uuid)
     bpfj_heap_read_arena(&copied, sizeof(copied), uuid);
   bpfj_file_match_cached_bind_var_array(state, matcher, dentry, &copied, vars);
+  return 0;
 }
